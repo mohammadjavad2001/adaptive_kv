@@ -38,6 +38,7 @@ import de.learnlib.util.mealy.MealyUtil;
 import net.automatalib.automata.transducers.impl.compact.CompactMealy;
 import net.automatalib.automata.transducers.impl.compact.CompactMealyTransition;
 import net.automatalib.commons.smartcollections.ArrayStorage;
+import net.automatalib.commons.util.Pair;
 //  import de.learnlib.ds.StateInfo;
  import de.learnlib.algorithms.kv.StateInfo;
 
@@ -165,8 +166,7 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
             return false;
         }
         
-        // Note: repeatedCounterexampleEvaluation is handled by parent's field
-        // We use reflection or direct access through protected field
+        pruneOracleCache();
         return true;
     }
 
@@ -303,6 +303,24 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
         }
         
         rebuildHypothesis(removedStates);
+        pruneOracleCache();
+    }
+
+    /**
+     * Keep only cached MQ/EQ answers that still relate to surviving tree nodes and states.
+     */
+    private void pruneOracleCache() {
+        MembershipOracle<I, Word<O>> oracle = getOracle();
+        if (oracle instanceof StructurePruningMembershipOracle) {
+            @SuppressWarnings("unchecked")
+            StructurePruningMembershipOracle<I, Word<O>> pruningOracle =
+                    (StructurePruningMembershipOracle<I, Word<O>>) oracle;
+            Set<Pair<Word<I>, Word<I>>> survivingKeys =
+                    StructureQueryCollector.collectSurvivingQueryKeys(discriminationTree.getRoot(), alphabet);
+            int removed = pruningOracle.pruneToStructure(survivingKeys);
+            System.out.println("  Oracle cache pruned after tree minimization: removed " + removed
+                    + " entries, " + survivingKeys.size() + " structure-valid keys remain");
+        }
     }
 
     /**

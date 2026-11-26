@@ -1,3 +1,5 @@
+import de.learnlib.algorithms.kv.StructureAwareCachedMembershipOracle;
+import de.learnlib.algorithms.kv.StructureQueryCollector;
 import br.usp.icmc.labes.mealyInference.utils.EquivEQOracle.RandomWMethodHypEQOracle;
 import br.usp.icmc.labes.mealyInference.utils.EquivEQOracle.WMethodHypEQOracle;
 import br.usp.icmc.labes.mealyInference.utils.EquivEQOracle.WpMethodHypEQOracle;
@@ -74,153 +76,6 @@ import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Cached Membership Oracle for reusing query results and reducing duplicate queries.
- * This significantly improves performance in adaptive learning scenarios.
- * 
- * CRITICAL: Cache key uses Pair(prefix, suffix) NOT concat(prefix, suffix)
- * because answerQuery(prefix, suffix) returns different output than answerQuery(concat)
- */
-class AdaptiveCachedMembershipOracle<I, O> implements MembershipOracle<I, O> {
-    private MembershipOracle<I, O> delegate;
-    // Use Pair<prefix, suffix> as cache key to correctly distinguish queries
-    private Map<Pair<Word<I>, Word<I>>, O> scopeCache;
-    /** Shared across products: only queries using symbols outside the current product alphabet (Ω). */
-    private Map<Pair<Word<I>, Word<I>>, O> crossProductOmegaCache;
-    private Alphabet<I> productAlphabet;
-    private boolean allowCrossProductOmega;
-    private int cacheHits = 0;
-    private int cacheMisses = 0;
-    
-    public AdaptiveCachedMembershipOracle(MembershipOracle<I, O> delegate) {
-        this(delegate, new ConcurrentHashMap<>(), null, null, false);
-    }
-
-    public AdaptiveCachedMembershipOracle(MembershipOracle<I, O> delegate, Map<Pair<Word<I>, Word<I>>, O> scopeCache,
-            Map<Pair<Word<I>, Word<I>>, O> crossProductOmegaCache, Alphabet<I> productAlphabet,
-            boolean allowCrossProductOmega) {
-        this.delegate = delegate;
-        this.scopeCache = scopeCache;
-        this.crossProductOmegaCache = crossProductOmegaCache;
-        this.productAlphabet = productAlphabet;
-        this.allowCrossProductOmega = allowCrossProductOmega;
-    }
-
-    public void reconfigure(MembershipOracle<I, O> delegate, Map<Pair<Word<I>, Word<I>>, O> scopeCache,
-            Map<Pair<Word<I>, Word<I>>, O> crossProductOmegaCache, Alphabet<I> productAlphabet,
-            boolean allowCrossProductOmega) {
-        this.delegate = delegate;
-        this.scopeCache = scopeCache;
-        this.crossProductOmegaCache = crossProductOmegaCache;
-        this.productAlphabet = productAlphabet;
-        this.allowCrossProductOmega = allowCrossProductOmega;
-    }
-
-    /** Resets per-product hit/miss counters; keeps accumulated cache entries. */
-    public void resetStatistics() {
-        cacheHits = 0;
-        cacheMisses = 0;
-    }
-
-    private static <I> boolean usesOnlySymbolsOutsideProduct(Word<I> prefix, Word<I> suffix, Alphabet<I> productAlphabet) {
-        for (I symbol : prefix) {
-            if (productAlphabet.containsSymbol(symbol)) {
-                return false;
-            }
-        }
-        for (I symbol : suffix) {
-            if (productAlphabet.containsSymbol(symbol)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    
-    @Override
-    public O answerQuery(Word<I> prefix, Word<I> suffix) {
-        // CRITICAL FIX: Use Pair(prefix, suffix) as cache key
-        // answerQuery("a", "b") != answerQuery("", "ab") in Mealy machines!
-        Pair<Word<I>, Word<I>> cacheKey = Pair.of(prefix, suffix);
-        
-        if (scopeCache.containsKey(cacheKey)) {
-            cacheHits++;
-            return scopeCache.get(cacheKey);
-        }
-
-        if (allowCrossProductOmega && crossProductOmegaCache != null && productAlphabet != null
-                && usesOnlySymbolsOutsideProduct(prefix, suffix, productAlphabet)
-                && crossProductOmegaCache.containsKey(cacheKey)) {
-            cacheHits++;
-            O omegaAnswer = crossProductOmegaCache.get(cacheKey);
-            scopeCache.put(cacheKey, omegaAnswer);
-            return omegaAnswer;
-        }
-        
-        // Cache miss - query the delegate oracle
-        cacheMisses++;
-        O result = delegate.answerQuery(prefix, suffix);
-        scopeCache.put(cacheKey, result);
-        if (allowCrossProductOmega && crossProductOmegaCache != null && productAlphabet != null
-                && usesOnlySymbolsOutsideProduct(prefix, suffix, productAlphabet)) {
-            crossProductOmegaCache.put(cacheKey, result);
-        }
-        return result;
-    }
-    
-    @Override
-    public O answerQuery(Word<I> query) {
-        // For single word query, prefix is empty (epsilon)
-        return answerQuery(Word.epsilon(), query);
-    }
-    
-    @Override
-    public void processQueries(Collection<? extends de.learnlib.api.query.Query<I, O>> queries) {
-        for (de.learnlib.api.query.Query<I, O> query : queries) {
-            O answer = answerQuery(query.getPrefix(), query.getSuffix());
-            query.answer(answer);
-        }
-    }
-    
-    public void printStatistics() {
-        printStatistics("CACHE");
-    }
-
-    public void printStatistics(String label) {
-        int totalQueries = cacheHits + cacheMisses;
-        System.out.println("\n╔════════════════════════════════════════════════════════╗");
-        System.out.println("║              " + String.format("%-38s", label + " STATISTICS") + "║");
-        System.out.println("╠════════════════════════════════════════════════════════╣");
-        System.out.println("║  Total Queries:    " + String.format("%-30d", totalQueries) + "║");
-        System.out.println("║  Cache Hits:       " + String.format("%-30d", cacheHits) + "║");
-        System.out.println("║  Cache Misses:     " + String.format("%-30d", cacheMisses) + "║");
-        System.out.println("║  Cache Size:       " + String.format("%-30d", scopeCache.size()) + "║");
-        if (totalQueries > 0) {
-            double hitRate = (cacheHits * 100.0) / totalQueries;
-            System.out.println("║  Hit Rate:         " + String.format("%-29.2f%%", hitRate) + "║");
-            System.out.println("║  Resets Saved:     " + String.format("%-30d", cacheHits) + "║");
-        }
-        System.out.println("╚════════════════════════════════════════════════════════╝\n");
-    }
-    
-    public int getCacheHits() {
-        return cacheHits;
-    }
-    
-    public int getCacheMisses() {
-        return cacheMisses;
-    }
-    
-    public int getCacheSize() {
-        return scopeCache.size();
-    }
-    
-    public void clearCache() {
-        scopeCache.clear();
-        cacheHits = 0;
-        cacheMisses = 0;
-    }
-}
-
 public class LearnAllProductsAdaptive {
 
 	// Tree and hypothesis storage for adaptive learning
@@ -229,8 +84,13 @@ public class LearnAllProductsAdaptive {
 	private static Alphabet<String> previousProductAlphabet = null;
 	private static CompactMealy<String, Word<String>> previousHypothesis = null;
 	// Store cached oracles for statistics
-	private static AdaptiveCachedMembershipOracle<String, Word<Word<String>>> cachedOracle = null;
-	private static AdaptiveCachedMembershipOracle<String, Word<Word<String>>> cachedEqOracle = null;
+	private static StructureAwareCachedMembershipOracle<String, Word<Word<String>>> cachedOracle = null;
+	private static StructureAwareCachedMembershipOracle<String, Word<Word<String>>> cachedEqOracle = null;
+	/** Surviving (prefix,suffix) keys from the previous product's tree for cross-product cache handoff. */
+	private static Set<Pair<Word<String>, Word<String>>> handoffMqSurvivingKeys = Collections.emptySet();
+	private static Set<Pair<Word<String>, Word<String>>> handoffEqSurvivingKeys = Collections.emptySet();
+	private static String handoffMqScope = null;
+	private static String handoffEqScope = null;
 	// Scoped caches: never mix products or oracle kinds (adaptive-extended vs product-only vs EQ)
 	private static final Map<String, Map<Pair<Word<String>, Word<String>>, Word<Word<String>>>> cacheByScope = new ConcurrentHashMap<>();
 	/** Cross-product reuse only for Ω queries (symbols outside current product alphabet). */
@@ -260,37 +120,93 @@ public class LearnAllProductsAdaptive {
 		return total;
 	}
 
-	private static AdaptiveCachedMembershipOracle<String, Word<Word<String>>> wrapMqCache(
+	private static StructureAwareCachedMembershipOracle<String, Word<Word<String>>> wrapMqCache(
 			MembershipOracle<String, Word<Word<String>>> delegate, String scopeKey,
 			Alphabet<String> productAlphabet, boolean adaptiveExtendedOracle, boolean resetProductStats) {
 		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> scopeCache = scopeCacheFor(scopeKey);
-		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> omegaCache = adaptiveExtendedOracle
-				? crossProductOmegaMqCache : null;
+		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> omegaCache = crossProductOmegaMqCache;
 		boolean allowOmega = adaptiveExtendedOracle;
 		if (cachedOracle == null) {
-			cachedOracle = new AdaptiveCachedMembershipOracle<>(delegate, scopeCache, omegaCache, productAlphabet,
-					allowOmega);
+			cachedOracle = new StructureAwareCachedMembershipOracle<>(delegate, scopeCache, omegaCache,
+					productAlphabet, allowOmega);
 		} else {
-			cachedOracle.reconfigure(delegate, scopeCache, omegaCache, productAlphabet, allowOmega);
+			cachedOracle.reconfigure(delegate, scopeCache, productAlphabet, allowOmega);
 			if (resetProductStats) {
 				cachedOracle.resetStatistics();
 			}
 		}
+		if (adaptiveExtendedOracle) {
+			importHandoffMqEntries();
+		}
 		return cachedOracle;
 	}
 
-	private static AdaptiveCachedMembershipOracle<String, Word<Word<String>>> wrapEqCache(
+	private static StructureAwareCachedMembershipOracle<String, Word<Word<String>>> wrapEqCache(
 			MembershipOracle<String, Word<Word<String>>> delegate, String scopeKey, boolean resetProductStats) {
 		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> scopeCache = scopeCacheFor(scopeKey);
 		if (cachedEqOracle == null) {
-			cachedEqOracle = new AdaptiveCachedMembershipOracle<>(delegate, scopeCache, null, null, false);
+			cachedEqOracle = new StructureAwareCachedMembershipOracle<>(delegate, scopeCache, null, null, false);
 		} else {
-			cachedEqOracle.reconfigure(delegate, scopeCache, null, null, false);
+			cachedEqOracle.reconfigure(delegate, scopeCache, null, false);
 			if (resetProductStats) {
 				cachedEqOracle.resetStatistics();
 			}
 		}
+		importHandoffEqEntries();
 		return cachedEqOracle;
+	}
+
+	private static void importHandoffMqEntries() {
+		if (handoffMqScope == null || handoffMqSurvivingKeys.isEmpty()) {
+			return;
+		}
+		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> source = cacheByScope.get(handoffMqScope);
+		if (source != null && cachedOracle != null) {
+			cachedOracle.importSurvivingEntries(source, handoffMqSurvivingKeys);
+			System.out.println("  Imported structure-valid MQ cache entries from " + handoffMqScope);
+		}
+	}
+
+	private static void importHandoffEqEntries() {
+		if (handoffEqScope == null || handoffEqSurvivingKeys.isEmpty()) {
+			return;
+		}
+		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> source = cacheByScope.get(handoffEqScope);
+		if (source != null && cachedEqOracle != null) {
+			cachedEqOracle.importSurvivingEntries(source, handoffEqSurvivingKeys);
+			System.out.println("  Imported structure-valid EQ cache entries from " + handoffEqScope);
+		}
+	}
+
+	private static void recordHandoffFromTree(
+			MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree,
+			Alphabet<String> mqAlphabet, Alphabet<String> eqAlphabet, String mqScope, String eqScope) {
+		if (tree == null) {
+			handoffMqSurvivingKeys = Collections.emptySet();
+			handoffEqSurvivingKeys = Collections.emptySet();
+			return;
+		}
+		handoffMqSurvivingKeys = StructureQueryCollector.collectSurvivingQueryKeys(tree.getRoot(), mqAlphabet);
+		handoffEqSurvivingKeys = StructureQueryCollector.collectSurvivingQueryKeys(tree.getRoot(), eqAlphabet);
+		handoffMqScope = mqScope;
+		handoffEqScope = eqScope;
+		if (cachedEqOracle != null) {
+			int removed = cachedEqOracle.pruneToStructure(handoffEqSurvivingKeys);
+			System.out.println("  EQ cache pruned to structure-valid keys: removed " + removed);
+		}
+		System.out.println("  Recorded " + handoffMqSurvivingKeys.size() + " MQ / " + handoffEqSurvivingKeys.size()
+				+ " EQ structure-valid keys for next product");
+	}
+
+	private static void pruneEqCacheToTree(
+			MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree,
+			Alphabet<String> productAlphabet) {
+		if (cachedEqOracle == null || tree == null) {
+			return;
+		}
+		Set<Pair<Word<String>, Word<String>>> keys =
+				StructureQueryCollector.collectSurvivingQueryKeys(tree.getRoot(), productAlphabet);
+		cachedEqOracle.pruneToStructure(keys);
 	}
 
 	// Statistics storage
@@ -862,6 +778,12 @@ public class LearnAllProductsAdaptive {
 	}
 
 	public static void main(String[] args) throws Exception {
+		cacheByScope.clear();
+		crossProductOmegaMqCache.clear();
+		handoffMqScope = null;
+		handoffEqScope = null;
+		cachedOracle = null;
+		cachedEqOracle = null;
 		// Get all product files
 		File productsDir = new File(".\\alternative_experiments\\Minepump_SPL\\products_3wise");
 		File[] productFiles = productsDir.listFiles((dir, name) -> name.matches("\\d{5}_fsm\\.dot"));
@@ -879,7 +801,7 @@ public class LearnAllProductsAdaptive {
 		System.out.println("\nFound " + orderedProducts.size() + " products to learn\n");
 		System.out.println("Strategy: Learn in optimal D' order");
 		System.out.println("          First learn the smallest alphabet product, then products that add fewer new symbols");
-		System.out.println("          MQ cache: per-product + cross-product Ω-only; EQ cache: per-product only\n");
+		System.out.println("          Structure-aware MQ and EQ caches with previous-product handoff\n");
 
 		// Learn each product using the previous product's tree/hypothesis chain
 		for (int i = 0; i < orderedProducts.size(); i++) {
@@ -1068,7 +990,7 @@ public class LearnAllProductsAdaptive {
 			StatisticSUL<String, Word<String>> eq_rst = new ResetCounterSUL<>("EQ", eq_sym);
 			SUL<String, Word<String>> eq_sul = eq_rst;
 			wrapEqCache(new SULOracle<>(eq_sul), eqScope(productFile.getName()), true);
-			System.out.println("✓ EQ cache for Product " + (i + 1) + " (product-scoped only)");
+			System.out.println("✓ EQ cache for Product " + (i + 1) + " (product-scoped with structural handoff)");
 
 			EquivalenceOracle<MealyMachine<?, String, ?, Word<String>>, String, Word<Word<String>>> eqOracle = buildEqOracle(
 					rnd_seed, line, mealyMachine, cachedEqOracle, eq_sul,
@@ -1086,6 +1008,8 @@ public class LearnAllProductsAdaptive {
 				tree_round2 = learner.getDiscriminationTree();
 				System.out.println("WARNING: Got tree from learner instead of experiment");
 			}
+
+			pruneEqCacheToTree(tree_round2, productAlphabet);
 
 			// Second pass: learn the current product again from scratch to produce the round-7 seed for the next product.
 			GrowingAlphabet<String> round7Alphabet = new GrowingMapAlphabet<>(productAlphabet);
@@ -1119,6 +1043,8 @@ public class LearnAllProductsAdaptive {
 				throw new IllegalStateException("Round-7 experiment failed to return a hypothesis for " + productFile.getName());
 			}
 
+			recordHandoffFromTree(tree_round2, round7Alphabet, productAlphabet,
+					mqProductScope(productFile.getName()), eqScope(productFile.getName()));
 			previousProductAlphabet = nextProductAlphabet;
 			previousHypothesis = nextProductHypothesis;
 			System.out.println("✓ Saved " + productFile.getName() + " round-7 tree and hypothesis for the next product");
@@ -1211,8 +1137,8 @@ public class LearnAllProductsAdaptive {
 		System.out.println("  • First product in the D' order: Learned from scratch");
 		System.out.println("  • Remaining products: Each reused the previous ordered product's tree");
 		System.out.println("  • First ordered product was re-learned " + (orderedProducts.size() - 1) + " times");
-		System.out.println("  • MQ cache: per-product scopes; cross-product only for Ω (non-product symbols)");
-		System.out.println("  • EQ cache: per-product only (never shared across products)");
+		System.out.println("  • MQ cache: structural handoff and shared Ω answers");
+		System.out.println("  • EQ cache: product scopes with structural handoff");
 		System.out.println("  • EQ cache + product-only alphabet for all products");
 		System.out.println("  • Products 2+: HybridAdaptiveEQOracle (Smart then Wp, both through the EQ cache)");
 		
