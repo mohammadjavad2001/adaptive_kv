@@ -588,7 +588,7 @@ public class LearnAllProductsAdaptive {
 
 	public static void main(String[] args) throws Exception {
 		// Get all product files
-		File productsDir = new File(".\\alternative_experiments\\BCS_SPL\\products_3wise");
+		File productsDir = new File(".\\alternative_experiments\\Minepump_spl\\products_3wise");
 		File[] productFiles = productsDir.listFiles((dir, name) -> name.matches("\\d{5}_fsm\\.dot"));
 		if (productFiles == null || productFiles.length == 0) {
 			throw new IllegalArgumentException("No product files found in " + productsDir.getAbsolutePath());
