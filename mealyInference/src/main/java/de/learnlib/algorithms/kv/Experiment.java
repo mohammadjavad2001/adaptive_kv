@@ -205,9 +205,9 @@ public class Experiment<A extends Object> {
                 }
                 MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree = kvLearner.getDiscriminationTree();
                 if (!initialVisualizationShown) {
-                    System.out.println("Visualizing first discrimination tree and hypothesis for this product.");
-                    Visualization.visualize(tree, true);
-                    Visualization.visualize(((GraphViewable) hyp).graphView(), true);
+                    // System.out.println("Visualizing first discrimination tree and hypothesis for this product.");
+                    // Visualization.visualize(tree, true);
+                    // Visualization.visualize(((GraphViewable) hyp).graphView(), true);
                     initialVisualizationShown = true;
                 }
                 if (logModels) {
@@ -248,10 +248,10 @@ public class Experiment<A extends Object> {
             if (finalVisualizationShown) {
                 return;
             }
-            System.out.println("Visualizing final discrimination tree and hypothesis for this product.");
+            // System.out.println("Visualizing final discrimination tree and hypothesis for this product.");
             MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> finalTree = kvLearner.getDiscriminationTree();
-            Visualization.visualize(finalTree, true);
-            Visualization.visualize(((GraphViewable) hyp).graphView(), true);
+            // Visualization.visualize(finalTree, true);
+            // Visualization.visualize(((GraphViewable) hyp).graphView(), true);
             finalVisualizationShown = true;
         }
     }

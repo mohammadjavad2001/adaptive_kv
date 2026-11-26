@@ -148,19 +148,19 @@ public class Experiment1<A extends Object> {
 
                 // Show first tree and hypothesis
                 if (!hasShownFirstTree) {
-                    System.out.println("First tree (round " + rounds.getCount() + "):");
-                    Visualization.visualize(tree, true);
-                    System.out.println("First hypothesis (round " + rounds.getCount() + "):");
-                    Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
+                    // System.out.println("First tree (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(tree, true);
+                    // System.out.println("First hypothesis (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
                     hasShownFirstTree = true;
                 }
 
                 if (ce == null) {
                     // Show final tree and hypothesis
-                    System.out.println("Final tree (round " + rounds.getCount() + "):");
-                    Visualization.visualize(tree, true);
-                    System.out.println("Final hypothesis (round " + rounds.getCount() + "):");
-                    Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
+                    // System.out.println("Final tree (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(tree, true);
+                    // System.out.println("Final hypothesis (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
                     return hyp;
                 }
 
