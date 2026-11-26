@@ -69,7 +69,7 @@ public class HybridAdaptiveEQOracle<I, O> implements EquivalenceOracle<MealyMach
         );
         
         // Create WpMethod oracle as fallback
-        this.wpMethodOracle = new WpMethodEQOracle<>(membershipOracle, wpLookahead);
+        this.wpMethodOracle = new PrefixReducedWpMethodEQOracle<>(membershipOracle, wpLookahead);
         
         System.out.println("╔═══════════════════════════════════════════════════════╗");
         System.out.println("║     HYBRID ADAPTIVE EQ ORACLE INITIALIZED             ║");
