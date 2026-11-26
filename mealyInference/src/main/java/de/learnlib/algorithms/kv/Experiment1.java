@@ -134,7 +134,7 @@ public class Experiment1<A extends Object> {
             while (true) {
                 final A hyp = learningAlgorithm.getHypothesisModel();
                 KearnsVaziraniMealy<String, Word<String>> kvLearner = (KearnsVaziraniMealy<String, Word<String>>) learningAlgorithm;
-                MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree = kvLearner.getDiscriminationTree();
+                // MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree = kvLearner.getDiscriminationTree();
 
                 if (logModels) {
                     LOGGER.logModel(hyp);
@@ -147,20 +147,20 @@ public class Experiment1<A extends Object> {
                 profileStop(COUNTEREXAMPLE_PROFILE_KEY);
 
                 // Show first tree and hypothesis
-                if (!hasShownFirstTree) {
-                    System.out.println("First tree (round " + rounds.getCount() + "):");
-                    Visualization.visualize(tree, true);
-                    System.out.println("First hypothesis (round " + rounds.getCount() + "):");
-                    Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
-                    hasShownFirstTree = true;
-                }
+                // if (!hasShownFirstTree) {
+                    // System.out.println("First tree (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(tree, true);
+                    // System.out.println("First hypothesis (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
+                    // hasShownFirstTree = true;
+                // }
 
                 if (ce == null) {
                     // Show final tree and hypothesis
-                    System.out.println("Final tree (round " + rounds.getCount() + "):");
-                    Visualization.visualize(tree, true);
-                    System.out.println("Final hypothesis (round " + rounds.getCount() + "):");
-                    Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
+                    // System.out.println("Final tree (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(tree, true);
+                    // System.out.println("Final hypothesis (round " + rounds.getCount() + "):");
+                    // Visualization.visualize(((net.automatalib.graphs.concepts.GraphViewable) hyp).graphView(), true);
                     return hyp;
                 }
 

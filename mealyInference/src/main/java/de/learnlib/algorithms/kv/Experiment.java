@@ -197,7 +197,7 @@ public class Experiment<A extends Object> {
                     // Create a DEEP COPY of the tree at round 2
                     MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree_round2 = kvLearner.getDiscriminationTree();
                     setDiscrtree(tree_round2);
-                    showFinalVisualization(kvLearner, hyp);
+                    // showFinalVisualization(kvLearner, hyp);
                     return hyp;
 
                     // MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree_round2 = 
@@ -208,13 +208,13 @@ public class Experiment<A extends Object> {
                     // System.out.println("This snapshot will remain unchanged as learning continues");
                     // System.out.println("========================================================");
                 }
-                MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree = kvLearner.getDiscriminationTree();
-                if (!initialVisualizationShown) {
-                    System.out.println("Visualizing first discrimination tree and hypothesis for this product.");
-                    Visualization.visualize(tree, true);
-                    Visualization.visualize(((GraphViewable) hyp).graphView(), true);
-                    initialVisualizationShown = true;
-                }
+                // MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree = kvLearner.getDiscriminationTree();
+                // if (!initialVisualizationShown) {
+                    // System.out.println("Visualizing first discrimination tree and hypothesis for this product.");
+                    // Visualization.visualize(tree, true);
+                    // Visualization.visualize(((GraphViewable) hyp).graphView(), true);
+                    // initialVisualizationShown = true;
+                // }
                 if (logModels) {
                     LOGGER.logModel(hyp);
                 }
@@ -227,7 +227,7 @@ public class Experiment<A extends Object> {
                 if(getDiscrtree()!=null){
                 }
                 if (ce == null) {
-                    showFinalVisualization(kvLearner, hyp);
+                    // showFinalVisualization(kvLearner, hyp);
                     System.out.println("=============================Learned model is equivalent to the original model=========================");
                     
                     return hyp;
