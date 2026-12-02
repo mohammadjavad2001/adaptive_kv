@@ -109,7 +109,30 @@ public class LearnAllProductsAdaptive {
 	}
 
 	private static Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> scopeCacheFor(String scopeKey) {
-		return cacheByScope.computeIfAbsent(scopeKey, k -> new ConcurrentHashMap<>());
+		return cacheByScope.computeIfAbsent(scopeKey, k -> {
+			if (k.endsWith("#eq")) {
+				return Collections.synchronizedMap(new EqCache());
+			}
+			return new ConcurrentHashMap<>();
+		});
+	}
+
+	/** Access order bounds the answers retained during a single long Wp search. */
+	private static final class EqCache extends LinkedHashMap<Pair<Word<String>, Word<String>>, Word<Word<String>>> {
+		private final int maxEntries;
+
+		EqCache() {
+			super(16, 0.75f, true);
+			maxEntries = Integer.getInteger("learning.eqCache.maxEntries", 100_000);
+			if (maxEntries < 1) {
+				throw new IllegalArgumentException("learning.eqCache.maxEntries must be positive");
+			}
+		}
+
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<Pair<Word<String>, Word<String>>, Word<Word<String>>> eldest) {
+			return size() > maxEntries;
+		}
 	}
 
 	private static int totalCacheEntries() {
@@ -190,10 +213,22 @@ public class LearnAllProductsAdaptive {
 		handoffEqSurvivingKeys = StructureQueryCollector.collectSurvivingQueryKeys(tree.getRoot(), eqAlphabet);
 		handoffMqScope = mqScope;
 		handoffEqScope = eqScope;
+		// The next product only reads these two scopes from the completed product.
+		Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> mqSource = cacheByScope.get(mqScope);
+		if (mqSource != null) {
+			mqSource.keySet().retainAll(handoffMqSurvivingKeys);
+		}
 		if (cachedEqOracle != null) {
 			int removed = cachedEqOracle.pruneToStructure(handoffEqSurvivingKeys);
 			System.out.println("  EQ cache pruned to structure-valid keys: removed " + removed);
 		}
+		cacheByScope.entrySet().removeIf(entry -> {
+			if (entry.getKey().equals(mqScope) || entry.getKey().equals(eqScope)) {
+				return false;
+			}
+			entry.getValue().clear();
+			return true;
+		});
 		System.out.println("  Recorded " + handoffMqSurvivingKeys.size() + " MQ / " + handoffEqSurvivingKeys.size()
 				+ " EQ structure-valid keys for next product");
 	}
@@ -776,7 +811,6 @@ public class LearnAllProductsAdaptive {
 
 		System.out.println("\n✓ Metrics saved to: " + filename);
 	}
-
 	public static void main(String[] args) throws Exception {
 		cacheByScope.clear();
 		crossProductOmegaMqCache.clear();
@@ -997,6 +1031,7 @@ public class LearnAllProductsAdaptive {
 					productAlphabet, newSymbols, i > 0);
 			Experiment.MealyExperiment<String, Word<String>> experiment = new Experiment.MealyExperiment<String, Word<String>>(
 					learner, eqOracle, productAlphabet);
+			experiment.setProductName(productFile.getName());
 
 			// Run the product with the current adaptive seed (or scratch for the first product).
 			// Use the learner's internal adapted hypothesis/tree, not the previous product's raw hypothesis.
@@ -1028,6 +1063,7 @@ public class LearnAllProductsAdaptive {
 					buildEqOracle(rnd_seed, line, mealyMachine, cachedEqOracle, eq_sul);
 			Experiment.MealyExperiment<String, Word<String>> round7Experiment = new Experiment.MealyExperiment<String, Word<String>>(
 					round7Learner, round7EqOracle, productAlphabet);
+			round7Experiment.setProductName(productFile.getName());
 			round7Experiment.run(true, null, null);
 
 			tree_round2 = round7Experiment.getDiscrtree();
@@ -1064,7 +1100,7 @@ public class LearnAllProductsAdaptive {
 			metrics.newSymbolsAdded = (i == 0) ? 0 : (learner.get_alphabet_symbol().size() - productAlphabet.size());
 			metrics.isAdaptive = (i > 0);
 			
-			// MQ cache statistics (per-product hits; cache size is cumulative across products)
+			// Per-product counters and entries retained in the current handoff scopes.
 			if (cachedOracle != null) {
 				metrics.cacheHits = cachedOracle.getCacheHits();
 				metrics.cacheMisses = cachedOracle.getCacheMisses();
@@ -1077,7 +1113,7 @@ public class LearnAllProductsAdaptive {
 				metrics.cacheSize = 0;
 				metrics.cacheHitRate = 0.0;
 			}
-			// EQ cache statistics (per-product hits; cache size is cumulative across products)
+			// EQ statistics refer to the current product's bounded scope.
 			if (cachedEqOracle != null) {
 				metrics.eqCacheHits = cachedEqOracle.getCacheHits();
 				metrics.eqCacheMisses = cachedEqOracle.getCacheMisses();

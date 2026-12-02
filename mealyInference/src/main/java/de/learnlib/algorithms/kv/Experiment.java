@@ -62,6 +62,7 @@ public class Experiment<A extends Object> {
     private final ExperimentImpl<?, ?> impl;
     private boolean logModels;
     private boolean profile;
+    private @Nullable String productName;
     private final Counter rounds = new Counter("learning rounds", "#");
     private @Nullable A finalHypothesis;
     // protected final Alphabet<I> imAlphabet;
@@ -133,6 +134,19 @@ public class Experiment<A extends Object> {
         this.profile = profile;
     }
 
+    public void setProductName(String productName) {
+        this.productName = productName;
+    }
+
+    private void logStartingRound() {
+        String message = "Starting round " + rounds.getCount();
+        if (productName != null) {
+            message += " for learning product " + productName;
+        }
+        LOGGER.logPhase(message);
+        System.out.println(message);
+    }
+
     /**
      * @return the rounds
      */
@@ -164,8 +178,7 @@ public class Experiment<A extends Object> {
                 setDiscrtree(treeStarter);
             }
             rounds.increment();
-            LOGGER.logPhase("Starting round " + rounds.getCount());
-            System.out.println("Starting round " + rounds.getCount());
+            logStartingRound();
             LOGGER.logPhase("Learning");
             System.out.println("Learning");
 
@@ -237,8 +250,7 @@ public class Experiment<A extends Object> {
 
                 // next round ...
                 rounds.increment();
-                LOGGER.logPhase("Starting round " + rounds.getCount());
-                System.out.println("Starting round " + rounds.getCount());
+                logStartingRound();
                 
                 LOGGER.logPhase("Learning");
 
