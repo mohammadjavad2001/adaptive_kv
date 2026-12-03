@@ -62,6 +62,8 @@ public class Experiment<A extends Object> {
     private final ExperimentImpl<?, ?> impl;
     private boolean logModels;
     private boolean profile;
+    // Zero requests a converged seed; positive values stop before EQ in that round.
+    private int seedRound = 7;
     private @Nullable String productName;
     private final Counter rounds = new Counter("learning rounds", "#");
     private @Nullable A finalHypothesis;
@@ -138,6 +140,13 @@ public class Experiment<A extends Object> {
         this.productName = productName;
     }
 
+    public void setSeedRound(int seedRound) {
+        if (seedRound < 0) {
+            throw new IllegalArgumentException("Seed round must be nonnegative (0 means convergence)");
+        }
+        this.seedRound = seedRound;
+    }
+
     private void logStartingRound() {
         String message = "Starting round " + rounds.getCount();
         if (productName != null) {
@@ -206,7 +215,7 @@ public class Experiment<A extends Object> {
                 if(rounds.getCount()==3){
       
                 }
-                if(rounds.getCount()==7 && first){
+                if(first && seedRound > 0 && rounds.getCount() == seedRound){
                     // Create a DEEP COPY of the tree at round 2
                     MultiDTree<String, Word<Word<String>>, StateInfo<String, Word<Word<String>>>> tree_round2 = kvLearner.getDiscriminationTree();
                     setDiscrtree(tree_round2);

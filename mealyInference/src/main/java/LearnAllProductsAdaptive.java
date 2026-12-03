@@ -111,7 +111,14 @@ public class LearnAllProductsAdaptive {
 	private static Map<Pair<Word<String>, Word<String>>, Word<Word<String>>> scopeCacheFor(String scopeKey) {
 		return cacheByScope.computeIfAbsent(scopeKey, k -> {
 			if (k.endsWith("#eq")) {
-				return Collections.synchronizedMap(new EqCache());
+				// Minepump defaults to retaining all EQ answers until structural pruning.
+				int maxEntries = Integer.getInteger("learning.eqCache.maxEntries", 0);
+				if (maxEntries < 0) {
+					throw new IllegalArgumentException("learning.eqCache.maxEntries must be nonnegative");
+				}
+				if (maxEntries > 0) {
+					return Collections.synchronizedMap(new EqCache(maxEntries));
+				}
 			}
 			return new ConcurrentHashMap<>();
 		});
@@ -121,12 +128,9 @@ public class LearnAllProductsAdaptive {
 	private static final class EqCache extends LinkedHashMap<Pair<Word<String>, Word<String>>, Word<Word<String>>> {
 		private final int maxEntries;
 
-		EqCache() {
+		EqCache(int maxEntries) {
 			super(16, 0.75f, true);
-			maxEntries = Integer.getInteger("learning.eqCache.maxEntries", 100_000);
-			if (maxEntries < 1) {
-				throw new IllegalArgumentException("learning.eqCache.maxEntries must be positive");
-			}
+			this.maxEntries = maxEntries;
 		}
 
 		@Override
@@ -1042,7 +1046,13 @@ public class LearnAllProductsAdaptive {
 
 			// Run the product with the current adaptive seed (or scratch for the first product).
 			// Use the learner's internal adapted hypothesis/tree, not the previous product's raw hypothesis.
+			long mainStartedNanos = System.nanoTime();
 			experiment.run(false, null, (i == 0 ? null : tree_round2));
+			long mainMillis = (System.nanoTime() - mainStartedNanos) / 1000000;
+			long mainMqResets = ExtractValue(((mq_rst_adaptive != null) ? mq_rst_adaptive : mq_rst).getStatisticalData().getSummary());
+			long mainMqSymbols = ExtractValue(((mq_sym_adaptive != null) ? mq_sym_adaptive : mq_sym).getStatisticalData().getSummary());
+			long seedMqResetsBefore = ExtractValue(mq_rst.getStatisticalData().getSummary());
+			long seedMqSymbolsBefore = ExtractValue(mq_sym.getStatisticalData().getSummary());
 
 			// Capture EQ metrics before the seed experiment uses the same oracle and counters.
 			ProductMetrics metrics = new ProductMetrics();
@@ -1065,7 +1075,7 @@ public class LearnAllProductsAdaptive {
 
 			pruneEqCacheToTree(tree_round2, productAlphabet);
 
-			// Second pass: learn the current product again from scratch to produce the round-7 seed for the next product.
+			// Second pass: learn from scratch up to the configured seed round (default 7).
 			GrowingAlphabet<String> round7Alphabet = new GrowingMapAlphabet<>(productAlphabet);
 			MembershipOracle<String, Word<Word<String>>> round7MqOracle = wrapMqCache(
 					new SULOracle<String, Word<String>>(mq_sul), mqProductScope(productFile.getName()),
@@ -1083,26 +1093,39 @@ public class LearnAllProductsAdaptive {
 			Experiment.MealyExperiment<String, Word<String>> round7Experiment = new Experiment.MealyExperiment<String, Word<String>>(
 					round7Learner, round7EqOracle, productAlphabet);
 			round7Experiment.setProductName(productFile.getName());
+			int requestedSeedRound = Integer.getInteger("learning.seedRound", 7);
+			round7Experiment.setSeedRound(requestedSeedRound);
+			long seedStartedNanos = System.nanoTime();
 			round7Experiment.run(true, null, null);
+			long seedMillis = (System.nanoTime() - seedStartedNanos) / 1000000;
+			System.out.println("SEED_ROUND_METRICS," + productFile.getName() + "," + requestedSeedRound
+					+ "," + round7Experiment.getRounds().getCount() + "," + experiment.getRounds().getCount()
+					+ "," + mainMqResets + "," + mainMqSymbols + "," + metrics.eqResets + "," + metrics.eqSymbols
+					+ "," + (ExtractValue(mq_rst.getStatisticalData().getSummary()) - seedMqResetsBefore)
+					+ "," + (ExtractValue(mq_sym.getStatisticalData().getSummary()) - seedMqSymbolsBefore)
+					+ "," + (ExtractValue(eq_rst.getStatisticalData().getSummary()) - metrics.eqResets)
+					+ "," + (ExtractValue(eq_sym.getStatisticalData().getSummary()) - metrics.eqSymbols)
+					+ "," + mainMillis + "," + seedMillis);
 
 			tree_round2 = round7Experiment.getDiscrtree();
 			if (tree_round2 == null) {
 				tree_round2 = round7Learner.getDiscriminationTree();
-				System.out.println("WARNING: Got tree from round-7 experiment instead of experiment");
+				System.out.println("WARNING: Got tree from seed learner instead of experiment");
 			}
 
 			GrowingAlphabet<String> nextProductAlphabet = round7Alphabet;
 			CompactMealy<String, Word<String>> nextProductHypothesis = (CompactMealy<String, Word<String>>) round7Experiment
 					.getFinalHypothesis();
 			if (nextProductHypothesis == null) {
-				throw new IllegalStateException("Round-7 experiment failed to return a hypothesis for " + productFile.getName());
+				throw new IllegalStateException("Seed experiment failed to return a hypothesis for " + productFile.getName());
 			}
 
 			recordHandoffFromTree(tree_round2, round7Alphabet, productAlphabet,
 					mqProductScope(productFile.getName()), eqScope(productFile.getName()));
 			previousProductAlphabet = nextProductAlphabet;
 			previousHypothesis = nextProductHypothesis;
-			System.out.println("✓ Saved " + productFile.getName() + " round-7 tree and hypothesis for the next product");
+			System.out.println("✓ Saved " + productFile.getName() + " seed tree and hypothesis at round "
+					+ round7Experiment.getRounds().getCount() + " for the next product");
 
 			StatisticSUL<String, Word<String>> currentMqRst = (mq_rst_adaptive != null) ? mq_rst_adaptive : mq_rst;
 			StatisticSUL<String, Word<String>> currentMqSym = (mq_sym_adaptive != null) ? mq_sym_adaptive : mq_sym;
