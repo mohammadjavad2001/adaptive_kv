@@ -406,6 +406,8 @@ public class LearnAllProductsAdaptive {
 	public static final String CLOS = "clos";
 	public static final String CACHE = "cache";
 	public static final String SEED = "seed";
+	public static final String SMART_TESTS = "smarttests";
+	public static final String SMART_MAX_LENGTH = "smartmaxlength";
 	public static final String OUT = "out";
 	public static final String LEARN = "learn";
 	public static final String INFO = "info";
@@ -564,12 +566,17 @@ public class LearnAllProductsAdaptive {
 			SUL<String, Word<String>> eq_sul, Alphabet<String> currentAlphabet,
 			Set<String> newSymbols, boolean useHybridOracle) {
 		if (useHybridOracle && previousHypothesis != null) {
+			int smartTests = Integer.parseInt(line.getOptionValue(SMART_TESTS, "100"));
+			int smartMaxLength = Integer.parseInt(line.getOptionValue(SMART_MAX_LENGTH, "15"));
+			if (smartTests < 0 || smartMaxLength < 1) {
+				throw new IllegalArgumentException("Smart test count must be nonnegative and maximum length must be positive");
+			}
 			// Keep the existing previous-product chain and product-only EQ cache.
 			List<MealyMachine<?, String, ?, Word<String>>> previousProducts =
 					Collections.singletonList(previousHypothesis);
 			return new HybridAdaptiveEQOracle<>(
 					oracleForEQoracle, previousProducts, currentAlphabet, newSymbols,
-					100, 1, 15, 2, rnd_seed);
+					smartTests, 1, smartMaxLength, 2, rnd_seed);
 		}
 
 		EquivalenceOracle<MealyMachine<?, String, ?, Word<String>>, String, Word<Word<String>>> eqOracle;
@@ -1037,6 +1044,18 @@ public class LearnAllProductsAdaptive {
 			// Use the learner's internal adapted hypothesis/tree, not the previous product's raw hypothesis.
 			experiment.run(false, null, (i == 0 ? null : tree_round2));
 
+			// Capture EQ metrics before the seed experiment uses the same oracle and counters.
+			ProductMetrics metrics = new ProductMetrics();
+			metrics.eqResets = ExtractValue(eq_rst.getStatisticalData().getSummary());
+			metrics.eqSymbols = ExtractValue(eq_sym.getStatisticalData().getSummary());
+			if (cachedEqOracle != null) {
+				metrics.eqCacheHits = cachedEqOracle.getCacheHits();
+				metrics.eqCacheMisses = cachedEqOracle.getCacheMisses();
+				metrics.eqCacheSize = cachedEqOracle.getCacheSize();
+				int totalEqCache = metrics.eqCacheHits + metrics.eqCacheMisses;
+				metrics.eqCacheHitRate = (totalEqCache > 0) ? (metrics.eqCacheHits * 100.0 / totalEqCache) : 0.0;
+			}
+
 			// Collect the tree/hypothesis produced by the completed product learning.
 			tree_round2 = experiment.getDiscrtree();
 			if (tree_round2 == null) {
@@ -1088,13 +1107,10 @@ public class LearnAllProductsAdaptive {
 			StatisticSUL<String, Word<String>> currentMqRst = (mq_rst_adaptive != null) ? mq_rst_adaptive : mq_rst;
 			StatisticSUL<String, Word<String>> currentMqSym = (mq_sym_adaptive != null) ? mq_sym_adaptive : mq_sym;
 
-			ProductMetrics metrics = new ProductMetrics();
 			metrics.productName = productFile.getName();
 			metrics.rounds = (int) experiment.getRounds().getCount();
 			metrics.mqResets = ExtractValue(currentMqRst.getStatisticalData().getSummary());
 			metrics.mqSymbols = ExtractValue(currentMqSym.getStatisticalData().getSummary());
-			metrics.eqResets = ExtractValue(eq_rst.getStatisticalData().getSummary());
-			metrics.eqSymbols = ExtractValue(eq_sym.getStatisticalData().getSummary());
 			metrics.states = experiment.getFinalHypothesis().getStates().size();
 			metrics.alphabetSize = learner.get_alphabet_symbol().size();
 			metrics.newSymbolsAdded = (i == 0) ? 0 : (learner.get_alphabet_symbol().size() - productAlphabet.size());
@@ -1112,19 +1128,6 @@ public class LearnAllProductsAdaptive {
 				metrics.cacheMisses = 0;
 				metrics.cacheSize = 0;
 				metrics.cacheHitRate = 0.0;
-			}
-			// EQ statistics refer to the current product's bounded scope.
-			if (cachedEqOracle != null) {
-				metrics.eqCacheHits = cachedEqOracle.getCacheHits();
-				metrics.eqCacheMisses = cachedEqOracle.getCacheMisses();
-				metrics.eqCacheSize = cachedEqOracle.getCacheSize();
-				int totalEqCache = metrics.eqCacheHits + metrics.eqCacheMisses;
-				metrics.eqCacheHitRate = (totalEqCache > 0) ? (metrics.eqCacheHits * 100.0 / totalEqCache) : 0.0;
-			} else {
-				metrics.eqCacheHits = 0;
-				metrics.eqCacheMisses = 0;
-				metrics.eqCacheSize = 0;
-				metrics.eqCacheHitRate = 0.0;
 			}
 
 			CompactMealy<String, Word<String>> finalHyp = (CompactMealy<String, Word<String>>) experiment.getFinalHypothesis();
@@ -1149,10 +1152,11 @@ public class LearnAllProductsAdaptive {
 				System.out.println("MQ cache total entries (all scopes): " + totalCacheEntries());
 			}
 			if (cachedEqOracle != null) {
-				cachedEqOracle.printStatistics("EQ CACHE (this product)");
+				System.out.println("EQ cache main learning: hits=" + metrics.eqCacheHits
+						+ ", misses=" + metrics.eqCacheMisses);
 				System.out.println("EQ cache this product: saved " + metrics.eqCacheHits + " queries ("
 						+ String.format("%.1f%%", metrics.eqCacheHitRate) + " hit rate)");
-				System.out.println("EQ cache scope size: " + cachedEqOracle.getCacheSize() + " entries");
+				System.out.println("EQ cache scope size after main learning: " + metrics.eqCacheSize + " entries");
 			}
 			System.out.println("EQ alphabet: " + productAlphabet.size() + " symbols (product-only)");
 			System.out.println("====================================================\n");
@@ -1225,6 +1229,8 @@ public class LearnAllProductsAdaptive {
 		options.addOption(LEARN, true,
 				"Model learning algorithm." + "\nOptions: {" + String.join(", ", learningMethodsAvailable) + "}");
 		options.addOption(SEED, true, "Seed used by the random generator");
+		options.addOption(SMART_TESTS, true, "Maximum Smart tests per EQ call (default 100)");
+		options.addOption(SMART_MAX_LENGTH, true, "Maximum Smart input length (default 15)");
 		options.addOption(INFO, true, "Add extra information as string");
 		options.addOption(DIR, true, "Directory of the SPL products");
 		options.addOption(FM, true, "Feature model");
