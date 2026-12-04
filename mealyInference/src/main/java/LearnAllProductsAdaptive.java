@@ -830,7 +830,8 @@ public class LearnAllProductsAdaptive {
 		cachedOracle = null;
 		cachedEqOracle = null;
 		// Get all product files
-		File productsDir = new File(".\\alternative_experiments\\Minepump_SPL\\products_3wise");
+		File productsDir = new File(System.getProperty("learning.productsDir",
+				".\\alternative_experiments\\Minepump_SPL\\products_3wise"));
 		File[] productFiles = productsDir.listFiles((dir, name) -> name.matches("\\d{5}_fsm\\.dot"));
 		if (productFiles == null || productFiles.length == 0) {
 			System.err.println("No product files found in " + productsDir.getAbsolutePath());
@@ -841,9 +842,10 @@ public class LearnAllProductsAdaptive {
 		List<ProductInfo> orderedProducts = calculateOptimalOrder(productFiles);
 
 		System.out.println("╔════════════════════════════════════════════════════════════════╗");
-		System.out.println("║     ADAPTIVE LEARNING - ALL MINEPUMP_SPL PRODUCTS              ║");
+		System.out.println("║     ADAPTIVE LEARNING - PRODUCT LINE                         ║");
 		System.out.println("╚════════════════════════════════════════════════════════════════╝");
 		System.out.println("\nFound " + orderedProducts.size() + " products to learn\n");
+		System.out.println("Dataset: " + productsDir.getAbsolutePath());
 		System.out.println("Strategy: Learn in optimal D' order");
 		System.out.println("          First learn the smallest alphabet product, then products that add fewer new symbols");
 		System.out.println("          Structure-aware MQ and EQ caches with previous-product handoff\n");
@@ -1094,6 +1096,7 @@ public class LearnAllProductsAdaptive {
 					round7Learner, round7EqOracle, productAlphabet);
 			round7Experiment.setProductName(productFile.getName());
 			int requestedSeedRound = Integer.getInteger("learning.seedRound", 7);
+			requestedSeedRound = Integer.getInteger("learning.seedRound." + productFile.getName(), requestedSeedRound);
 			round7Experiment.setSeedRound(requestedSeedRound);
 			long seedStartedNanos = System.nanoTime();
 			round7Experiment.run(true, null, null);

@@ -21,11 +21,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import de.learnlib.acex.AcexAnalyzer;
 import de.learnlib.api.oracle.MembershipOracle;
@@ -344,41 +342,26 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
      * Adapted from IKearnsVaziraniDFA for Mealy machine discriminators.
      */
     private void removeLeaf(AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> leaf) {
-        AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> parentNode = leaf.getParent();
-        
-        if (parentNode == null) {
-            // Cannot remove root
+        AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> parent = leaf.getParent();
+        if (parent == null) {
             return;
         }
-        
-        AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> siblingNode = 
-            parentNode.getChild(leaf.getParentOutcome() == null ? null : 
-                findSiblingOutcome(parentNode, leaf.getParentOutcome()));
-
-        if (siblingNode == null) {
-            // No sibling to promote
-            leaf.setData(null);
-            return;
+        leaf.setData(null);
+        if (parent.isRoot() && parent.getDiscriminator().isEmpty()) {
+            return; // Preserve the epsilon discriminator at the root.
         }
 
-        if (!parentNode.isRoot() || !parentNode.getDiscriminator().isEmpty()) {
-            if (siblingNode.isLeaf()) {
-                // Sibling is a leaf (children == null); promote its state to parent
-                StateInfo<I, Word<O>> siblingData = siblingNode.getData();
-                leaf.setData(null);
-                parentNode.replaceChildren(null);
-                parentNode.setDiscriminator(siblingNode.getDiscriminator());
-                if (siblingData != null) {
-                    parentNode.setData(siblingData);
-                    siblingData.dtNode = parentNode;
-                }
-            } else {
-                // Recreate moved nodes so parent links and depths match their new position.
-                copyPromotedSubtree(siblingNode, parentNode);
-            }
-        } else {
-            // Root with epsilon discriminator - just clear data
-            leaf.setData(null);
+        // A Mealy discriminator may have more than two output branches. Remove
+        // only this edge; promoting an arbitrary sibling loses the other states.
+        parent.getChildEntries().removeIf(entry -> entry.getValue() == leaf);
+        if (parent.getChildren().size() == 1) {
+            AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> survivor =
+                    parent.getChildren().iterator().next();
+            copyPromotedSubtree(survivor, parent);
+        } else if (parent.getChildren().isEmpty()) {
+            parent.replaceChildren(null);
+            parent.setDiscriminator(null);
+            parent.setData(null);
         }
     }
 
@@ -404,20 +387,6 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
     }
 
     /**
-     * Find the sibling outcome (the other outcome that's not the given one).
-     */
-    private Word<O> findSiblingOutcome(AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> parent, 
-                                      Word<O> childOutcome) {
-        for (Map.Entry<Word<O>, AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>>> entry : 
-             parent.getChildEntries()) {
-            if (!entry.getKey().equals(childOutcome)) {
-                return entry.getKey();
-            }
-        }
-        return null;
-    }
-
-    /**
      * Rebuild hypothesis from the minimized discrimination tree.
      * This ensures all transitions are correct for the new alphabet.
      */
@@ -425,29 +394,17 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
         System.out.println("\n>>> Rebuilding Hypothesis...");
         System.out.println("States removed: " + idsRemoved.size());
         
-        // Save old state mapping
-        Map<Integer, StateInfo<I, Word<O>>> oldIds = new HashMap<>();
-        for (int i = 0; i < stateInfos.size(); i++) {
-            StateInfo<I, Word<O>> info = stateInfos.get(i);
-            if (info != null) {
-                oldIds.put(info.id, info);
-            }
-        }
-        
-        Map<StateInfo<I, Word<O>>, Integer> oldStateInfos = oldIds.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getValue, Map.Entry::getKey));
-
         stateInfos.clear();
-
-        // Create new hypothesis with current alphabet
         CompactMealy<I, O> newhyp = new CompactMealy<>(alphabet);
-        
+        // Any new state discovered during closure must belong to this model,
+        // never the hypothesis inherited from the previous product.
+        hypothesis = newhyp;
+
         // Collect all states from tree leaves
         Iterator<AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>>> leafIt = 
             DiscriminationTreeIterators.leafIterator(discriminationTree.getRoot());
         
         int newStateCount = 0;
-        Map<StateInfo<I, Word<O>>, StateInfo<I, Word<O>>> oldToNewStateInfo = new HashMap<>();
         
         while (leafIt.hasNext()) {
             AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> node = leafIt.next();
@@ -459,7 +416,6 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
                 newStateInfo.dtNode = node;
                 node.setData(newStateInfo);
                 stateInfos.add(newStateInfo);
-                oldToNewStateInfo.put(oldStateInfo, newStateInfo);
                 newStateCount++;
                 
                 if (newStateInfo.accessSequence.isEmpty()) {
@@ -474,67 +430,29 @@ public class IKearnsVaziraniMealy<I, O> extends KearnsVaziraniMealy<I, O> {
         }
         System.out.println("New hypothesis has " + newStateCount + " states");
 
-        // Build transitions for all states
-        List<StateInfo<I, Word<O>>> statesList = new LinkedList<>(stateInfos);
+        // Close the model iteratively. Sifting can discover empty leaves;
+        // append their states to the same worklist and assign contiguous IDs.
         int transitionsAdded = 0;
-        
-        for (int i = 0; i < statesList.size(); i++) {
-            StateInfo<I, Word<O>> newState = statesList.get(i);
-            
+        for (int i = 0; i < stateInfos.size(); i++) {
+            StateInfo<I, Word<O>> source = stateInfos.get(i);
             for (int symIdx = 0; symIdx < alphabet.size(); symIdx++) {
-                I sym = alphabet.getSymbol(symIdx);
-                Word<I> transAS = newState.accessSequence.append(sym);
-                
-                // Try to reuse old transition if available
-                if (oldStateInfos.containsKey(newState) && !idsRemoved.contains(oldStateInfos.get(newState))) {
-                    CompactMealyTransition<O> oldTrans = hypothesis.getTransition(oldStateInfos.get(newState), sym);
-                    
-                    if (oldTrans != null && !idsRemoved.contains(oldTrans.getSuccId())) {
-                        StateInfo<I, Word<O>> oldTarget = oldIds.get(oldTrans.getSuccId());
-                        if (oldTarget != null && stateInfos.contains(oldTarget)) {
-                            // Reuse old transition
-                            newhyp.addTransition(newState.id, sym, oldTarget.id, oldTrans.getOutput());
-                            transitionsAdded++;
-                            continue;
-                        }
-                    }
+                I symbol = alphabet.getSymbol(symIdx);
+                Word<I> access = source.accessSequence.append(symbol);
+                AbstractWordBasedDTNode<I, Word<O>, StateInfo<I, Word<O>>> leaf =
+                        discriminationTree.sift(access);
+                StateInfo<I, Word<O>> target = leaf.getData();
+                if (target == null) {
+                    target = createState(access);
+                    target.dtNode = leaf;
+                    leaf.setData(target);
                 }
-                
-                // Sift to find new target state
-                int oldStateCount = stateInfos.size();
-                StateInfo<I, Word<O>> newTransState = sift(Collections.singletonList(transAS)).get(0);
-                
-                if (stateInfos.size() != oldStateCount) {
-                    // New state was created during sift
-                    statesList.add(newTransState);
-                }
-                
-                // Query oracle for output
-                Word<O> output = getOracle().answerQuery(newState.accessSequence, Word.fromLetter(sym));
-                newhyp.addTransition(newState.id, sym, newTransState.id, output.firstSymbol());
+                Word<O> output = getOracle().answerQuery(source.accessSequence, Word.fromLetter(symbol));
+                setTransition(source.id, symIdx, target, output.firstSymbol());
                 transitionsAdded++;
             }
         }
-        
         System.out.println("Added " + transitionsAdded + " transitions");
 
-        // Replace old hypothesis
-        hypothesis = newhyp;
-
-        // Rebuild incoming transition tracking
-        for (StateInfo<I, Word<O>> state : stateInfos) {
-            state.fetchIncoming(); // Clears incoming list as side effect
-        }
-
-        for (StateInfo<I, Word<O>> state : stateInfos) {
-            for (int symIdx = 0; symIdx < alphabet.size(); symIdx++) {
-                CompactMealyTransition<O> trans = hypothesis.getTransition(state.id, symIdx);
-                if (trans != null) {
-                    stateInfos.get(trans.getSuccId()).addIncoming(state.id, symIdx);
-                }
-            }
-        }
-        
         System.out.println(">>> Hypothesis Rebuild Complete\n");
     }
 
